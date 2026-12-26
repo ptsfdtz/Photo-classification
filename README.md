@@ -1,7 +1,19 @@
-# Add Watermark to Images online
+# 照片时间水印
 
-This is an onlinework project for adding watermark to images.
+[打开工具](https://ptsfdtz.github.io/Photo-classification/)，或直接在本地打开 `index.html`。点击选择或拖入图片，调整时间、字体、文字颜色和位置，下载原分辨率 PNG。原文件不会被写回。
 
-## Usage
+## 选择水印时间
 
-[Here is the link to the project](https://ptsfdtz.github.io/Photo-classification/)
+- **文件时间**默认显示最后修改时间，使用本机时区。随时可点此按钮恢复。
+- **拍摄时间**只在点击时读取 JPEG 的 EXIF，按相机记录的时钟显示，不换算时区。优先使用 `DateTimeOriginal`。没有有效拍摄时间时，依次尝试数字化时间 `DateTimeDigitized` 和 EXIF 修改时间 `DateTime`，并在按钮旁标明实际来源。后两者可能与拍摄时间不同。
+- **上次手填**可恢复当前照片最近一次手动填写的有效时间。换图或移除照片会清除手填记录。读取期间换图、手填或切换时间来源会忽略旧请求。
+
+EXIF 解析最多检查 JPEG 前 512 KiB，只解析上述时间字段，不解析 GPS 位置、设备型号或序列号。其他图片仍可使用文件时间和手填时间。未找到可用时间或读取失败时会保留当前输入。
+
+## 本地处理
+
+预览和下载使用同一张画布。切换图片会忽略之前未完成的解码，移除图片会取消未完成的下载。工具使用本机字体，缺少的字体会由系统替代，无需联网。单张图片最多 4800 万像素，单边最多 16384 像素。实际限制还取决于浏览器和设备内存。
+
+## 开发验证
+
+运行 `node --test tests/exif-time.test.cjs` 检查合成 JPEG 头和日期解析。已安装 Playwright 及 Chromium 时，可运行 `node tests/browser.mjs` 离线验证页面操作和 PNG 输出。使用本机 Chrome 时将环境变量 `CHROME_CHANNEL` 设为 `chrome`。测试仅使用合成数据。

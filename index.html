@@ -4,49 +4,37 @@
     <meta charset="UTF-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Nerko+One&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Handjet:wght@100..900&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Permanent+Marker&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="./src/style.css" />
     <title>照片水印工具</title>
   </head>
   <body>
-    <header class="fixed-header">
-      <div class="header">
-        <a
-          href="https://github.com/ptsfdtz/Photo-classification"
-          target="_blank"
-          class="logo"
-        >
-          <img
-            src="images/GitHub_Logo.png"
-            alt="仓库地址"
-            class="github-logo"
-          />
-        </a>
-      </div>
-    </header>
-
-    <div class="photo-container" id="photoContainer">
-      <canvas id="canvas"></canvas>
-      <div id="placeholder">点击此处上传</div>
-      <input type="file" id="upload" accept="image/*" style="display: none" />
-    </div>
-
-    <div class="controls">
+    <main>
+      <header>
+        <h1>照片时间水印</h1>
+        <a href="https://github.com/ptsfdtz/Photo-classification" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </header>
+      <p class="intro">照片仅在本机处理。默认使用文件修改时间，也可手动填写或读取 JPEG 拍摄时间。</p>
+      <input type="file" id="upload" accept="image/*" hidden />
+      <button type="button" class="photo-container" id="photoContainer" aria-label="选择或替换图片">
+        <canvas id="canvas" hidden aria-label="水印预览"></canvas>
+        <span id="placeholder"><strong>点击选择照片</strong>也可将图片拖放到这里</span>
+      </button>
+      <p id="status" role="status">尚未选择图片</p>
+      <div class="controls">
       <div class="control-group">
-        <label for="fontSelect">选择字体:</label>
+        <label for="timestamp">水印时间</label>
+        <input id="timestamp" type="datetime-local" required step="1" aria-describedby="timeHint" disabled />
+      </div>
+      <div class="time-source">
+        <div role="group" aria-label="水印时间来源" class="time-buttons">
+          <button type="button" id="fileTime" aria-pressed="false" disabled>文件时间</button>
+          <button type="button" id="exifTime" aria-pressed="false" disabled>拍摄时间</button>
+          <button type="button" id="manualTime" aria-pressed="false" disabled>上次手填</button>
+        </div>
+        <p id="timeHint" role="status">文件时间按本机时区显示。拍摄时间按相机时钟显示，不换算时区。</p>
+      </div>
+      <div class="control-group">
+        <label for="fontSelect">字体</label>
         <select id="fontSelect" class="styled-select">
           <option value="Arial">Arial</option>
           <option value="Verdana">Verdana</option>
@@ -57,7 +45,7 @@
         </select>
       </div>
       <div class="control-group">
-        <label for="positionSelect">选择水印位置:</label>
+        <label for="positionSelect">位置</label>
         <select id="positionSelect" class="styled-select">
           <option value="bottom-right">右下角</option>
           <option value="bottom-left">左下角</option>
@@ -66,16 +54,18 @@
         </select>
       </div>
       <div class="control-group">
-        <label for="colorSelect">选择水印颜色:</label>
+        <label for="colorSelect">文字颜色</label>
         <div class="color-picker">
           <input type="color" id="colorSelect" class="styled-color" value="#ffffff" />
         </div>
       </div>
-      <button id="download" class="download-btn" style="display: none">
-        下载图片
-      </button>
-    </div>
-
+      </div>
+      <div class="actions">
+        <button type="button" id="clear" disabled>移除照片</button>
+        <button type="button" id="download" class="download-btn" disabled>下载 PNG</button>
+      </div>
+    </main>
+    <script src="./src/exif-time.js"></script>
     <script src="./src/script.js"></script>
   </body>
 </html>

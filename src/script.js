@@ -1,144 +1,240 @@
-const upload = document.getElementById("upload");
-const previewCanvas = document.getElementById("canvas");
-const previewCtx = previewCanvas.getContext("2d");
-const downloadButton = document.getElementById("download");
-const fontSelect = document.getElementById("fontSelect");
-const positionSelect = document.getElementById("positionSelect");
-const photoContainer = document.getElementById("photoContainer");
-const placeholder = document.getElementById("placeholder");
+const el = (id) => document.getElementById(id);
+const upload = el("upload");
+const canvas = el("canvas");
+const ctx = canvas.getContext("2d");
+const container = el("photoContainer");
+const timestamp = el("timestamp");
+const download = el("download");
+const clear = el("clear");
+const statusLine = el("status");
+const fileTime = el("fileTime");
+const exifTime = el("exifTime");
+const manualTime = el("manualTime");
+const timeHint = el("timeHint");
+const defaultHint = timeHint.textContent;
+const fontFallbacks = {
+  "Nerko One": '"Comic Sans MS", cursive',
+  Handjet: 'Consolas, monospace',
+  "Permanent Marker": '"Segoe Print", cursive',
+};
+let photo = null;
+let version = 0;
+let loading = false;
+let exporting = false;
+let pendingTime = null;
 
-const downloadCanvas = document.createElement("canvas");
-const downloadCtx = downloadCanvas.getContext("2d");
-const colorSelect = document.getElementById("colorSelect");
-
-let currentImageSrc = null;
-let imageTimestamp = null;
-
-// 处理图片
-function processImage(file) {
-  imageTimestamp = new Date(file.lastModified);
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    currentImageSrc = e.target.result;
-    drawImageWithWatermark(currentImageSrc, imageTimestamp);
-    // 隐藏提示信息，显示图片
-    placeholder.style.display = "none";
-    previewCanvas.style.display = "block";
-  };
-  reader.readAsDataURL(file);
+function status(message, error = false) {
+  statusLine.textContent = message;
+  statusLine.classList.toggle("error", error);
 }
 
-// 绘制带水印的图片
-function drawImageWithWatermark(src, timestamp) {
-  const img = new Image();
-  img.onload = () => {
-    const maxWidth = window.innerWidth * 0.7;
-    const maxHeight = window.innerHeight * 0.7;
-
-    let width = img.width;
-    let height = img.height;
-    const widthRatio = maxWidth / width;
-    const heightRatio = maxHeight / height;
-    const ratio = Math.min(widthRatio, heightRatio);
-
-    width *= ratio;
-    height *= ratio;
-
-    setupCanvas(downloadCanvas, downloadCtx, img.width, img.height);
-    downloadCtx.drawImage(img, 0, 0, img.width, img.height);
-    addWatermark(downloadCtx, img.width, img.height, timestamp);
-
-    setupCanvas(previewCanvas, previewCtx, width, height);
-    previewCtx.drawImage(img, 0, 0, width, height);
-    addWatermark(previewCtx, width, height, timestamp);
-
-    downloadButton.style.display = "inline-block"; // 显示下载按钮
-  };
-  img.src = src;
+function updateActions() {
+  clear.disabled = !photo && !loading;
+  timestamp.disabled = !photo || loading;
+  download.disabled = !photo || loading || !!pendingTime || exporting || !timestamp.validity.valid || !timestamp.value;
+  canvas.hidden = !photo;
+  container.classList.toggle("has-photo", !!photo);
+  el("placeholder").hidden = !!photo;
+  const jpeg = photo && jpegTime.supports(photo.file);
+  fileTime.disabled = loading || !photo?.modified;
+  exifTime.disabled = loading || !jpeg || !!pendingTime;
+  const label = photo?.source === "exifTime" ? photo.exifLabel : "拍摄时间";
+  if (exifTime.textContent !== label) exifTime.textContent = label;
+  manualTime.disabled = loading || !photo?.manual;
+  for (const button of [fileTime, exifTime, manualTime]) {
+    button.setAttribute("aria-pressed", String(photo?.source === button.id));
+  }
+  let hint = photo?.hint || defaultHint;
+  if (photo && !jpeg) hint = (photo.hint || "文件时间按本机时区显示。") + "仅 JPEG 支持读取拍摄时间。";
+  if (photo?.warning) hint = photo.warning;
+  if (pendingTime) hint = "正在本地读取 JPEG 拍摄时间…";
+  if (timeHint.textContent !== hint) timeHint.textContent = hint;
+  timeHint.classList.toggle("error", !!photo?.warning && !pendingTime);
 }
 
-// 设置画布
-function setupCanvas(canvas, ctx, width, height) {
-  canvas.width = width;
-  canvas.height = height;
+function localTime(value) {
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return "";
+  const two = (n) => String(n).padStart(2, "0");
+  return [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join("-") +
+    "T" + [two(d.getHours()), two(d.getMinutes()), two(d.getSeconds())].join(":");
+}
+
+function setTime(source, value, hint = "") {
+  pendingTime = null;
+  photo.source = source;
+  photo.hint = hint;
+  photo.warning = "";
+  timestamp.value = value;
+  draw();
+}
+
+async function useExif() {
+  if (exifTime.disabled) return;
+  const request = jpegTime.read(photo.file);
+  pendingTime = request;
+  updateActions();
+  const result = await request.catch(() => ({status: "error"}));
+  // Replacing or clearing the image, typing, or restoring a time cancels this request.
+  if (request !== pendingTime) return;
+  pendingTime = null;
+  if (result.status !== "ok") {
+    const messages = {
+      "not-jpeg": "仅 JPEG 支持读取拍摄时间。",
+      missing: "这张 JPEG 没有可用的 EXIF 时间。",
+      invalid: "EXIF 数据损坏或日期无效。",
+      limit: "JPEG 前 512 KiB 中没有完整的 EXIF 时间。",
+      error: "读取失败，请重新选择文件。",
+    };
+    photo.warning = messages[result.status] + " 当前时间未改变，可手动填写。";
+    updateActions();
+    return;
+  }
+  const sources = {
+    0x9003: ["拍摄时间", "已填入拍摄时间。"],
+    0x9004: ["数字化时间", "未找到有效拍摄时间，已填入 EXIF 数字化时间。"],
+    0x0132: ["EXIF 修改", "未找到有效拍摄时间，已填入 EXIF 修改时间，可能是编辑时间。"],
+  };
+  const [label, description] = sources[result.tag];
+  photo.exifLabel = label;
+  setTime("exifTime", result.value, description + "按相机时钟显示，不换算时区。");
+}
+
+// The preview and PNG share a single, full-resolution drawing surface.
+// CSS scales only its display size, so placement stays fixed across resizes.
+function draw() {
+  updateActions();
+  if (!photo) return;
+  const {width, height} = canvas;
   ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(photo.image, 0, 0);
+  if (!timestamp.value || !timestamp.validity.valid) {
+    status("请补全水印时间后再下载。", true);
+    return;
+  }
+  const label = timestamp.value.replace("T", " ") + (timestamp.value.length === 16 ? ":00" : "");
+  const font = el("fontSelect").value;
+  const face = '"' + font + '", ' + (fontFallbacks[font] || "sans-serif");
+  const short = Math.min(width, height);
+  const margin = short * 0.035;
+  const size = short * 0.05;
+  ctx.font = size + "px " + face;
+  const available = width - 2 * margin;
+  const scale = Math.min(1, available / Math.max(1, ctx.measureText(label).width));
+  ctx.font = size * scale + "px " + face;
+  ctx.fillStyle = el("colorSelect").value;
+  const [vertical, horizontal] = el("positionSelect").value.split("-");
+  ctx.textBaseline = vertical;
+  ctx.textAlign = horizontal;
+  ctx.fillText(label, horizontal === "left" ? margin : width - margin,
+    vertical === "top" ? margin : height - margin, available);
+  if (!loading) status(photo.file.name + " · " + width + " × " + height + " px");
 }
 
-// 添加水印
-function addWatermark(ctx, width, height, timestamp) {
-  const fontSize = Math.max(Math.min(width, height) * 0.05, 16);
-  const selectedFont = fontSelect.value;
-  const selectedColor = colorSelect.value; // 获取选择的颜色
-  ctx.font = `${fontSize}px ${selectedFont}`;
-  ctx.fillStyle = selectedColor; // 使用用户选择的颜色
-
-  const selectedPosition = positionSelect.value;
-  let x, y;
-
-  switch (selectedPosition) {
-    case "bottom-right":
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      x = width - 20;
-      y = height - 20;
-      break;
-    case "bottom-left":
-      ctx.textAlign = "left";
-      ctx.textBaseline = "bottom";
-      x = 20;
-      y = height - 20;
-      break;
-    case "top-right":
-      ctx.textAlign = "right"; 
-      ctx.textBaseline = "top";
-      x = width - 20;
-      y = 20;
-      break;
-    case "top-left":
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      x = 20;
-      y = 20;
-      break;
+async function processImage(file) {
+  if (!file) return;
+  const request = ++version;
+  pendingTime = null;
+  loading = true;
+  exporting = false;
+  updateActions();
+  status("正在读取图片…");
+  let url;
+  try {
+    if (file.type && !file.type.startsWith("image/")) throw new Error();
+    const image = new Image();
+    url = URL.createObjectURL(file);
+    image.src = url;
+    await image.decode();
+    if (request !== version) return;
+    const {naturalWidth: width, naturalHeight: height} = image;
+    if (!width || !height) throw new Error();
+    if (Math.max(width, height) > 16384 || width * height > 48000000) {
+      status("图片过大，请选择不超过 4800 万像素、单边不超过 16384 像素的图片。", true);
+      return;
+    }
+    canvas.width = width;
+    canvas.height = height;
+    photo = {file, image, modified: localTime(file.lastModified), manual: ""};
+    loading = false;
+    setTime("fileTime", photo.modified);
+  } catch {
+    if (request === version) status("无法读取这张图片，请尝试其他图片。", true);
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+    if (request === version) {
+      loading = false;
+      updateActions();
+    }
   }
-
-  ctx.fillText(timestamp.toLocaleString(), x, y);
 }
 
-colorSelect.addEventListener("change", () => {
-  if (currentImageSrc) {
-    drawImageWithWatermark(currentImageSrc, imageTimestamp);
+function save() {
+  if (download.disabled) return;
+  const request = version;
+  exporting = true;
+  updateActions();
+  const complete = (blob) => {
+    if (request !== version) return;
+    exporting = false;
+    updateActions();
+    if (!blob) return status("导出失败，请尝试较小的图片。", true);
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.download = (photo.file.name.replace(/\.[^.]+$/, "") || "photo") + "-水印.png";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  };
+  try {
+    canvas.toBlob(complete, "image/png");
+  } catch {
+    complete(null);
   }
-});
-
-// 下载图片
-function downloadImage() {
-  const link = document.createElement("a");
-  link.href = downloadCanvas.toDataURL("image/png", 1.0);
-  link.download = "带水印的图片.png";
-  link.click();
 }
 
-// 照片池点击触发上传
-photoContainer.addEventListener("click", () => upload.click());
-
-// 上传文件变化时处理
-upload.addEventListener("change", (event) =>
-  processImage(event.target.files[0])
-);
-
-// 监听字体和位置选择变化
-fontSelect.addEventListener("change", () => {
-  if (currentImageSrc) {
-    drawImageWithWatermark(currentImageSrc, imageTimestamp);
-  }
-});
-
-positionSelect.addEventListener("change", () => {
-  if (currentImageSrc) {
-    drawImageWithWatermark(currentImageSrc, imageTimestamp);
-  }
-});
-
-// 下载按钮点击事件
-downloadButton.addEventListener("click", downloadImage);
+container.onclick = () => upload.click();
+upload.onchange = () => {
+  const file = upload.files[0];
+  upload.value = "";
+  processImage(file);
+};
+container.ondragover = (event) => {
+  event.preventDefault();
+  container.classList.add("drag");
+};
+container.ondragleave = () => container.classList.remove("drag");
+container.ondrop = (event) => {
+  event.preventDefault();
+  container.classList.remove("drag");
+  processImage(event.dataTransfer.files[0]);
+};
+clear.onclick = () => {
+  ++version;
+  pendingTime = null;
+  photo = null;
+  loading = exporting = false;
+  canvas.width = canvas.height = 1;
+  timestamp.value = "";
+  upload.value = "";
+  status("尚未选择图片");
+  updateActions();
+};
+fileTime.onclick = () => setTime("fileTime", photo.modified);
+manualTime.onclick = () => setTime("manualTime", photo.manual, "已恢复这张照片上次手动填写的时间。");
+exifTime.onclick = useExif;
+timestamp.oninput = () => {
+  if (!photo || loading) return;
+  pendingTime = null;
+  photo.warning = "";
+  const valid = timestamp.value && timestamp.validity.valid;
+  photo.source = valid ? "manualTime" : null;
+  photo.hint = valid ? "正在使用手动填写的时间。" : "请补全时间，或选择其他时间来源。";
+  if (valid) photo.manual = timestamp.value;
+  draw();
+};
+el("colorSelect").oninput = draw;
+el("fontSelect").onchange = el("positionSelect").onchange = draw;
+document.fonts?.addEventListener("loadingdone", draw);
+download.onclick = save;
+updateActions();
